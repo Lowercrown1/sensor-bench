@@ -585,7 +585,6 @@ export function App() {
         kp: patch.kp ?? prev.kp,
         ki: patch.ki ?? prev.ki,
         kd: patch.kd ?? prev.kd,
-        setpoint: patch.setpoint ?? prev.setpoint,
       };
       controlConfigRef.current = nextConfig;
       return nextConfig;
