@@ -1,6 +1,6 @@
 # SensorBench Studio
 
-Real-time multi-sensor telemetry inspection, interactive PID / threshold control-loop tuning, and Gemini 2.5 Flash root-cause diagnostics built with TypeScript, React, Vite, and Tailwind CSS for the BuilderSpace Challenge.
+Real-time multi-sensor telemetry inspection, interactive PID / threshold control-loop tuning, and Gemini 3.5 Flash root-cause diagnostics built with TypeScript, React, Vite, and Tailwind CSS for the BuilderSpace Challenge.
 
 ## Modular Architecture
 
