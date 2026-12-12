@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+﻿import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Activity, Cpu, Github, HelpCircle, Radio, Sparkles } from 'lucide-react';
 import {
   BOARD_PROFILES,
@@ -578,16 +578,29 @@ export function App() {
   };
 
   const handleApplySuggestedPid = (patch: SuggestedPidPatch) => {
-    setControlConfig((prev) => ({
-      ...prev,
-      mode: 'pid',
-      kp: patch.kp ?? prev.kp,
-      ki: patch.ki ?? prev.ki,
-      kd: patch.kd ?? prev.kd,
-    }));
+    setControlConfig((prev) => {
+      const nextConfig: ControlLoopConfig = {
+        ...prev,
+        mode: 'pid',
+        kp: patch.kp ?? prev.kp,
+        ki: patch.ki ?? prev.ki,
+        kd: patch.kd ?? prev.kd,
+        setpoint: patch.setpoint ?? prev.setpoint,
+      };
+      controlConfigRef.current = nextConfig;
+      return nextConfig;
+    });
     controlEngineRef.current.reset();
+    lastControlOutputRef.current = 0;
     setControlHistory([]);
-    showToast('Applied suggested PID gains to live loop');
+    setSimConfig((prev) => ({
+      ...prev,
+      noiseLevel: Math.min(prev.noiseLevel, 0.08),
+      dropoutRate: Math.min(prev.dropoutRate, 0.005),
+      glitchRate: Math.min(prev.glitchRate, 0.005),
+      disturbanceActive: false,
+    }));
+    showToast('Applied suggested PID gains & cleared simulated fault noise');
   };
 
   // Firebase / Local Vault handlers
@@ -781,7 +794,7 @@ export function App() {
           'Line-following robot oscillates rapidly across the track and overshoots the target centerline.'
         );
         showToast(
-          'Loaded "Wobbly Line Robot" — notice the oscillation, then click Fix with AI'
+          'Loaded "Wobbly Line Robot" â€” notice the oscillation, then click Fix with AI'
         );
         return;
       }
@@ -823,7 +836,7 @@ export function App() {
           'Ultrasonic sonar distance readings have sudden multipath spikes and frequent dropped packets.'
         );
         showToast(
-          'Loaded "Glitchy Sonar Sensor" — watch the red dropout markers & spikes'
+          'Loaded "Glitchy Sonar Sensor" â€” watch the red dropout markers & spikes'
         );
         return;
       }
@@ -860,7 +873,7 @@ export function App() {
       controlConfigRef.current = customPid;
       setControlConfig(customPid);
       setUserSymptomNote(
-        'Connected an unrecognized custom board — verify auto-detected channels (dist, temp, err, pwm) and tracking offset.'
+        'Connected an unrecognized custom board â€” verify auto-detected channels (dist, temp, err, pwm) and tracking offset.'
       );
 
       // Feed the exact showcase line immediately, then stream realistic evolving frames
@@ -883,7 +896,7 @@ export function App() {
       }, 260);
 
       showToast(
-        'Auto-detected "Other" custom board stream — 4 channels created automatically'
+        'Auto-detected "Other" custom board stream â€” 4 channels created automatically'
       );
     },
     [stopCustomDemoStream, handleIncomingSerialLine, showToast]
@@ -967,7 +980,7 @@ export function App() {
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">
-                Real-Time Multi-Sensor Telemetry · PID Control Tuner · Gemini AI
+                Real-Time Multi-Sensor Telemetry Â· PID Control Tuner Â· Gemini AI
                 Diagnostics
               </p>
             </div>
@@ -993,7 +1006,7 @@ export function App() {
                       ? 'CUSTOM DEMO'
                       : 'SERIAL IDLE'}
               </span>
-              <span className="text-slate-500">·</span>
+              <span className="text-slate-500">Â·</span>
               <span className="text-cyan-300">
                 {streamHealth.sampleRateHz.toFixed(1)} Hz
               </span>
@@ -1165,7 +1178,7 @@ export function App() {
         <div className="mx-auto max-w-[1600px] flex flex-wrap items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5">
             <Sparkles className="h-3 w-3 text-cyan-400" />
-            SensorBench Studio · Web Serial + Built-In Simulator + PID Control +
+            SensorBench Studio Â· Web Serial + Built-In Simulator + PID Control +
             Gemini 2.5 Flash + Firebase Hosting Ready
           </span>
           <span className="inline-flex items-center gap-1 font-mono text-[10px]">
