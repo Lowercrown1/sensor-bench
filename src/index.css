@@ -1,0 +1,56 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #2d4365 #0c121e;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #0c121e;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: #2d4365;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: #3d5a87;
+  }
+}
+
+.bench-panel {
+  @apply bg-bench-900/95 border border-bench-700/80 rounded-xl shadow-lg shadow-black/25;
+}
+
+.bench-input {
+  @apply bg-bench-950 border border-bench-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-400/70 focus:ring-1 focus:ring-cyan-400/30 transition;
+}
+
+.bench-btn {
+  @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition disabled:opacity-45 disabled:cursor-not-allowed;
+}
+
+.bench-btn-primary {
+  @apply bench-btn bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold shadow-sm shadow-cyan-500/20;
+}
+
+.bench-btn-secondary {
+  @apply bench-btn bg-bench-800 hover:bg-bench-700 text-slate-200 border border-bench-700;
+}
+
+.bench-btn-danger {
+  @apply bench-btn bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/40;
+}
+
+input[type='range'] {
+  accent-color: #22d3ee;
+}
