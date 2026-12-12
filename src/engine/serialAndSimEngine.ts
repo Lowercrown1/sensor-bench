@@ -532,42 +532,47 @@ export class MultiSensorSimulator {
     const noise = config.noiseLevel;
     const glitchHit = config.glitchRate > 0 && Math.random() < config.glitchRate;
     const disturbanceForce = config.disturbanceActive
-      ? Math.sin(this.simTimeSec * 1.4) * 14 + 9
+      ? 6.5 + Math.sin(this.simTimeSec * 0.75) * 2.2
       : 0;
     const bump = this.bumpImpulse;
     this.bumpImpulse = 0;
 
     if (config.preset === 'line-array') {
       const trackCurve =
-        Math.sin(this.simTimeSec * 0.85) * 18 +
-        Math.sin(this.simTimeSec * 2.1) * 5;
+        Math.sin(this.simTimeSec * 0.55) * 14 +
+        Math.sin(this.simTimeSec * 1.4) * 3.5;
 
       if (config.closedLoopFeedback) {
+        // Second-order lateral robot dynamics:
+        // Low passive friction (0.38) so high Kp + high Ki + zero Kd sustains unmistakable
+        // oscillation, while well-tuned Kp (1.5-3.5) + Kd (0.8-1.8) + Ki (0.3-0.8) converges smoothly to 0.
+        const roadPush = Math.sin(this.simTimeSec * 0.55) * 1.8;
         const accel =
-          controlOutput * 1.45 -
-          this.plantVel * 2.8 +
-          disturbanceForce * 0.9 +
-          bump * 240;
+          controlOutput * 1.35 -
+          this.plantVel * 0.38 +
+          disturbanceForce * 0.85 +
+          roadPush +
+          bump * 210;
         this.plantVel += accel * dt;
-        this.plantPos += (this.plantVel - trackCurve * 0.45) * dt;
+        this.plantPos += this.plantVel * dt;
       } else {
         this.plantPos =
           trackCurve +
           (config.disturbanceActive ? 11 : 0) +
           bump * 18 * Math.exp(-0.5);
-        this.plantVel = Math.cos(this.simTimeSec * 0.85) * 15;
+        this.plantVel = Math.cos(this.simTimeSec * 0.55) * 10;
       }
 
       this.plantPos = clamp(this.plantPos, -48, 48);
-      const glitchOffset = glitchHit ? (Math.random() > 0.5 ? 26 : -26) : 0;
-      const noisyErr = this.plantPos + gaussian() * noise * 4.2 + glitchOffset;
+      const glitchOffset = glitchHit ? (Math.random() > 0.5 ? 24 : -24) : 0;
+      const noisyErr = this.plantPos + gaussian() * noise * 2.4 + glitchOffset;
 
       // 5 IR sensors centered at -30, -15, 0, +15, +30 mm
       const sensorCenters = [-30, -15, 0, 15, 30];
       const irValues = sensorCenters.map((center) => {
         const d = noisyErr - center;
         const response = 880 * Math.exp(-(d * d) / (2 * 11 * 11)) + 75;
-        return round2(clamp(response + gaussian() * noise * 55, 0, 1023));
+        return round2(clamp(response + gaussian() * noise * 45, 0, 1023));
       });
 
       const values: Record<string, number> = {
@@ -593,10 +598,10 @@ export class MultiSensorSimulator {
     if (config.preset === 'sonar-obstacle') {
       if (config.closedLoopFeedback) {
         const accel =
-          controlOutput * 0.85 -
-          this.plantVel * 1.9 +
-          disturbanceForce * 0.7 +
-          bump * 320;
+          controlOutput * 0.9 -
+          this.plantVel * 1.4 +
+          disturbanceForce * 0.65 +
+          bump * 260;
         this.plantVel += accel * dt;
         this.plantPos += this.plantVel * dt;
       } else {
@@ -614,7 +619,7 @@ export class MultiSensorSimulator {
       // Ultrasonic multipath echo dropout / spike
       const spike = glitchHit ? (Math.random() > 0.35 ? 65 : -25) : 0;
       const rawDist = clamp(
-        this.plantPos + gaussian() * noise * 3.8 + spike,
+        this.plantPos + gaussian() * noise * 2.8 + spike,
         2,
         180
       );
@@ -645,13 +650,13 @@ export class MultiSensorSimulator {
 
     // IMU Tilt / Rate preset (self-balancing pendulum-like dynamics)
     if (config.closedLoopFeedback) {
-      const gravityTorque = Math.sin((this.plantPos * Math.PI) / 180) * 38;
+      const gravityTorque = Math.sin((this.plantPos * Math.PI) / 180) * 28;
       const accel =
         gravityTorque +
         controlOutput * 1.25 -
-        this.plantVel * 1.65 +
-        disturbanceForce * 0.8 +
-        bump * 210;
+        this.plantVel * 1.35 +
+        disturbanceForce * 0.65 +
+        bump * 190;
       this.plantVel += accel * dt;
       this.plantPos += this.plantVel * dt;
     } else {

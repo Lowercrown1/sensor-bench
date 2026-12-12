@@ -149,6 +149,8 @@ export function App() {
   const rawLogIdRef = useRef<number>(0);
   const customDemoTimerRef = useRef<number | null>(null);
   const customDemoTickRef = useRef<number>(0);
+  const customDemoErrRef = useRef<number>(-9);
+  const customDemoVelRef = useRef<number>(0);
 
   const boardProfileRef = useRef(boardProfile);
   const channelsRef = useRef(channels);
@@ -523,7 +525,20 @@ export function App() {
   // Control loop helpers
   const handleChangeControlConfig = useCallback(
     (patch: Partial<ControlLoopConfig>) => {
-      setControlConfig((prev) => ({ ...prev, ...patch }));
+      setControlConfig((prev) => {
+        const next: ControlLoopConfig = { ...prev, ...patch };
+        controlConfigRef.current = next;
+        return next;
+      });
+      if (
+        patch.kp !== undefined ||
+        patch.ki !== undefined ||
+        patch.kd !== undefined ||
+        patch.setpoint !== undefined ||
+        patch.mode !== undefined
+      ) {
+        controlEngineRef.current.onGainsChanged();
+      }
     },
     []
   );
@@ -592,14 +607,23 @@ export function App() {
     controlEngineRef.current.reset();
     lastControlOutputRef.current = 0;
     setControlHistory([]);
-    setSimConfig((prev) => ({
-      ...prev,
-      noiseLevel: Math.min(prev.noiseLevel, 0.08),
-      dropoutRate: Math.min(prev.dropoutRate, 0.005),
-      glitchRate: Math.min(prev.glitchRate, 0.005),
-      disturbanceActive: false,
-    }));
-    showToast('Applied suggested PID gains & cleared simulated fault noise');
+
+    if (sourceMode === 'simulator') {
+      setSimConfig((prev) => {
+        const nextSim: SimulatorConfig = {
+          ...prev,
+          noiseLevel: Math.min(prev.noiseLevel, 0.12),
+          dropoutRate: Math.min(prev.dropoutRate, 0),
+          glitchRate: Math.min(prev.glitchRate, 0),
+          closedLoopFeedback: true,
+        };
+        simConfigRef.current = nextSim;
+        return nextSim;
+      });
+      setDroppedFrames(0);
+      setTotalFrames(0);
+    }
+    showToast('Applied suggested PID gains — watch the loop stabilize');
   };
 
   // Firebase / Local Vault handlers
@@ -782,9 +806,9 @@ export function App() {
 
         const aggressivePid: ControlLoopConfig = {
           ...getDefaultControlConfig('line-array', 'line_err'),
-          kp: 9.2,
-          ki: 0.55,
-          kd: 0.02,
+          kp: 9.5,
+          ki: 3.1,
+          kd: 0.0,
           setpoint: 0,
         };
         controlConfigRef.current = aggressivePid;
@@ -865,37 +889,64 @@ export function App() {
       const customPid: ControlLoopConfig = {
         ...getDefaultControlConfig('generic', 'err'),
         setpoint: 0,
-        kp: 2.0,
-        ki: 0.25,
-        kd: 0.3,
+        kp: 0.75,
+        ki: 0.05,
+        kd: 0.05,
       };
       controlConfigRef.current = customPid;
       setControlConfig(customPid);
       setUserSymptomNote(
-        'Connected an unrecognized custom board â€” verify auto-detected channels (dist, temp, err, pwm) and tracking offset.'
+        'Connected an unrecognized custom board — verify auto-detected channels (dist, temp, err, pwm) and persistent tracking offset.'
       );
 
-      // Feed the exact showcase line immediately, then stream realistic evolving frames
+      // Feed the exact showcase line immediately, then stream realistic closed-loop frames
       customDemoTickRef.current = 0;
+      customDemoErrRef.current = -9;
+      customDemoVelRef.current = 0;
       handleIncomingSerialLine('dist:28.4, temp:36.2, err:-9, pwm:165');
 
       setCustomDemoRunning(true);
       customDemoTimerRef.current = window.setInterval(() => {
         customDemoTickRef.current += 1;
-        const t = customDemoTickRef.current * 0.28;
-        const dist = (28.4 + Math.sin(t) * 4.2 + (Math.random() - 0.5) * 0.6).toFixed(1);
-        const temp = (36.2 + Math.sin(t * 0.3) * 0.7 + (Math.random() - 0.5) * 0.2).toFixed(1);
-        const err = (-9 + Math.cos(t * 1.3) * 3.8 + (Math.random() - 0.5) * 0.8).toFixed(1);
-        const pwm = Math.round(165 - Math.cos(t * 1.3) * 18 + (Math.random() - 0.5) * 4);
+        const dt = 0.26;
+        const t = customDemoTickRef.current * dt;
+
+        // Second-order response so tuning PID gains genuinely drives custom board `err` to 0
+        const loadBias = -7.5;
+        const u = lastControlOutputRef.current;
+        const accel = u * 0.85 - customDemoVelRef.current * 2.2 + loadBias;
+        customDemoVelRef.current += accel * dt;
+        customDemoErrRef.current = Math.min(
+          40,
+          Math.max(-40, customDemoErrRef.current + customDemoVelRef.current * dt)
+        );
+
+        const noisyErr =
+          customDemoErrRef.current + (Math.random() - 0.5) * 0.5;
+        const dist = (
+          28.4 +
+          noisyErr * 0.45 +
+          Math.sin(t * 0.5) * 1.2 +
+          (Math.random() - 0.5) * 0.4
+        ).toFixed(1);
+        const temp = (
+          36.2 +
+          Math.sin(t * 0.3) * 0.5 +
+          (Math.random() - 0.5) * 0.15
+        ).toFixed(1);
+        const errStr = noisyErr.toFixed(1);
+        const pwm = Math.round(
+          Math.min(255, Math.max(0, 150 + u * 1.05 + (Math.random() - 0.5) * 3))
+        );
         const raw =
           customDemoTickRef.current % 4 === 0
-            ? `[${customDemoTickRef.current * 260}ms] dist:${dist} temp:${temp} err:${err} pwm:${pwm}`
-            : `dist:${dist}, temp:${temp}, err:${err}, pwm:${pwm}`;
+            ? `[${customDemoTickRef.current * 260}ms] dist:${dist} temp:${temp} err:${errStr} pwm:${pwm}`
+            : `dist:${dist}, temp:${temp}, err:${errStr}, pwm:${pwm}`;
         handleIncomingSerialLine(raw);
       }, 260);
 
       showToast(
-        'Auto-detected "Other" custom board stream â€” 4 channels created automatically'
+        'Auto-detected "Other" custom board stream — 4 channels created automatically'
       );
     },
     [stopCustomDemoStream, handleIncomingSerialLine, showToast]

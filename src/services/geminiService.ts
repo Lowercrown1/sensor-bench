@@ -152,6 +152,10 @@ export async function diagnoseWithGemini(
     'Analyze the live multi-sensor telemetry summary, board profile (including any custom "Other" board notes), raw serial lines, PID/control-loop stability metrics, and optional wiring/setup photo.',
     'Identify root causes (e.g., floating ground/ADC noise, 5V vs 3.3V mismatch, baud/packet dropout, derivative kick, integral windup, excessive Kp oscillation, ultrasonic multipath glitches, loose breadboard jumpers).',
     'Return concrete, actionable hardware, wiring, firmware, and PID tuning steps grounded strictly in the provided measurements and photo.',
+    'PID TUNING CALIBRATION: When controlLoop.config.mode is "pid", ALWAYS return concrete numeric suggestedPid { kp, ki, kd, rationale } calibrated to this second-order bench controller (actuator clamp typically -100..+100 at ~25 Hz).',
+    'If oscillationIndex >= 35 or stabilityStatus is "oscillating" or "underdamped" with high Kp (> 4) and low Kd (< 0.4), reduce Kp decisively into the well-damped range (typically 1.6 to 3.0), keep moderate Ki (0.3 to 0.7) to eliminate steady-state load bias, and raise Kd meaningfully (0.9 to 1.6) to provide strong derivative braking.',
+    'If stabilityStatus is "saturated", reduce Kp toward 1.8–2.5, trim Ki toward 0.25–0.5, and set Kd around 0.9–1.3.',
+    'If steady-state error persists without oscillation, adjust Ki into 0.4–0.9 while keeping Kd >= 0.8.',
   ].join(' ');
 
   const parts: Array<
@@ -241,53 +245,76 @@ export function runLocalHeuristicDiagnosis(
     });
   }
 
-  if (input.stabilityMetrics.stabilityStatus === 'oscillating') {
+  if (
+    input.stabilityMetrics.stabilityStatus === 'oscillating' ||
+    input.stabilityMetrics.oscillationIndex >= 40
+  ) {
     rootCauses.push({
       title: 'Control loop oscillation / insufficient damping',
       category: 'tuning',
-      confidence: 88,
+      confidence: 89,
       evidence: `Oscillation index is ${input.stabilityMetrics.oscillationIndex}/100 with ${input.stabilityMetrics.overshootPercent}% overshoot at Kp=${kp}, Ki=${ki}, Kd=${kd}.`,
     });
-    kp = round2(Math.max(0.1, kp * 0.72));
-    kd = round2(kd * 1.25 + 0.1);
+    kp = round2(Math.min(Math.max(1.4, kp * 0.3), 2.4));
+    ki = round2(Math.min(Math.max(0.35, ki * 0.8), 0.65));
+    kd = round2(Math.min(Math.max(1.05, kd * 3 + 0.95), 1.8));
     pidChanged = true;
     actionSteps.push({
       priority: 'high',
       type: 'tuning',
-      title: 'Reduce Kp and add derivative damping',
-      details: `Lower Kp toward ${kp} and increase Kd toward ${kd} while keeping derivative low-pass filter enabled to avoid amplifying sensor noise.`,
+      title: 'Reduce Kp decisively and add derivative braking (Kd)',
+      details: `Drop Kp from ${input.controlConfig.kp} to ${kp}, set Ki to ${ki} for steady drift cancellation, and raise Kd to ${kd} to damp overshoot cleanly.`,
     });
   } else if (input.stabilityMetrics.stabilityStatus === 'saturated') {
     rootCauses.push({
       title: 'Actuator saturation & potential integral windup',
       category: 'tuning',
-      confidence: 85,
-      evidence: `Controller output is clamped at limits for ${input.stabilityMetrics.saturationPercent}% of the window.`,
+      confidence: 86,
+      evidence: `Controller output is clamped at limits for ${input.stabilityMetrics.saturationPercent}% of the recent window.`,
     });
-    ki = round2(Math.max(0, ki * 0.6));
-    kp = round2(Math.max(0.1, kp * 0.8));
+    kp = round2(Math.min(Math.max(1.5, kp * 0.45), 2.2));
+    ki = round2(Math.min(Math.max(0.25, ki * 0.55), 0.5));
+    kd = round2(Math.min(Math.max(0.95, kd + 0.45), 1.6));
     pidChanged = true;
     actionSteps.push({
       priority: 'high',
       type: 'tuning',
-      title: 'Enable anti-windup and trim aggressive gains',
-      details:
-        'Verify anti-windup clamping is enabled, reduce Ki to prevent windup during saturation, and confirm actuator power rail is not sagging.',
+      title: 'Trim aggressive gains and enable anti-windup',
+      details: `Lower Kp to ${kp}, trim Ki to ${ki}, and add braking (Kd=${kd}) so output stays inside linear actuator limits.`,
     });
-  } else if (Math.abs(input.stabilityMetrics.steadyStateError) > 3.5) {
+  } else if (input.stabilityMetrics.stabilityStatus === 'underdamped') {
     rootCauses.push({
-      title: 'Persistent steady-state tracking error',
+      title: 'Underdamped response / slow settling',
       category: 'tuning',
-      confidence: 76,
-      evidence: `Steady-state error averages ${input.stabilityMetrics.steadyStateError} on ${targetChannel?.label ?? 'target channel'}.`,
+      confidence: 80,
+      evidence: `Overshoot is ${input.stabilityMetrics.overshootPercent}% with steady-state error ${input.stabilityMetrics.steadyStateError}.`,
     });
-    ki = round2(ki + 0.18);
+    kp = round2(Math.min(Math.max(1.6, kp * 0.65), 2.6));
+    ki = round2(Math.min(Math.max(0.4, ki), 0.7));
+    kd = round2(Math.min(Math.max(1.0, kd + 0.4), 1.6));
     pidChanged = true;
     actionSteps.push({
       priority: 'medium',
       type: 'tuning',
-      title: 'Increase integral gain (Ki) slightly',
-      details: `Raise Ki toward ${ki} to eliminate constant load offset without triggering overshoot.`,
+      title: 'Increase derivative damping (Kd) and moderate Kp',
+      details: `Adjust gains to Kp=${kp}, Ki=${ki}, Kd=${kd} to eliminate overshoot and settle faster.`,
+    });
+  } else if (Math.abs(input.stabilityMetrics.steadyStateError) > 2.5) {
+    rootCauses.push({
+      title: 'Persistent steady-state tracking error',
+      category: 'tuning',
+      confidence: 78,
+      evidence: `Steady-state error averages ${input.stabilityMetrics.steadyStateError} on ${targetChannel?.label ?? 'target channel'}.`,
+    });
+    kp = round2(Math.max(kp, 2.0));
+    ki = round2(Math.min(Math.max(ki + 0.35, 0.55), 1.4));
+    kd = round2(Math.max(kd, 0.95));
+    pidChanged = true;
+    actionSteps.push({
+      priority: 'medium',
+      type: 'tuning',
+      title: 'Increase Steady Drift Fix (Ki) with balanced damping',
+      details: `Raise Ki toward ${ki} (with Kp=${kp}, Kd=${kd}) to eliminate the constant offset without causing wobble.`,
     });
   }
 

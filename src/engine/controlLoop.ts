@@ -27,6 +27,18 @@ export class ControlLoopEngine {
     this.history = [];
   }
 
+  /**
+   * Trims stale pre-tune history and clamps windup when PID gains are adjusted
+   * so stability metrics and health status immediately evaluate the new gains.
+   */
+  public onGainsChanged(): void {
+    this.integral *= 0.25;
+    this.prevDerivative = 0;
+    if (this.history.length > 10) {
+      this.history = this.history.slice(-10);
+    }
+  }
+
   public getHistory(): ControlLoopSample[] {
     return this.history;
   }
@@ -134,35 +146,41 @@ export class ControlLoopEngine {
       return {
         overshootPercent: 0,
         settlingTimeSec: null,
-        steadyStateError: samples.length > 0 ? samples[samples.length - 1].error : 0,
+        steadyStateError:
+          samples.length > 0 ? round2(samples[samples.length - 1].error) : 0,
         oscillationIndex: 0,
         saturationPercent: 0,
         stabilityStatus: 'idle',
       };
     }
 
-    const windowSamples = samples.slice(-120);
-    const tailCount = Math.max(6, Math.floor(windowSamples.length * 0.2));
-    const tail = windowSamples.slice(-tailCount);
+    // Use a responsive 3-second evaluation window (~75 samples at 25 Hz)
+    // and a recent ~1.4-second tail (~35 samples) so retuning PID shows improvement quickly.
+    const windowSamples = samples.slice(-75);
+    const recentTail = windowSamples.slice(-Math.min(35, windowSamples.length));
+    const finalTail = windowSamples.slice(-Math.max(8, Math.floor(windowSamples.length * 0.25)));
 
     const steadyStateError =
-      tail.reduce((acc, s) => acc + s.error, 0) / tail.length;
+      finalTail.reduce((acc, s) => acc + s.error, 0) / finalTail.length;
 
-    const saturatedCount = windowSamples.filter((s) => s.saturated).length;
-    const saturationPercent = (saturatedCount / windowSamples.length) * 100;
+    const saturatedCount = recentTail.filter((s) => s.saturated).length;
+    const saturationPercent = (saturatedCount / recentTail.length) * 100;
 
-    // Estimate overshoot relative to setpoint and signal span
+    // Physically meaningful tolerance band so tiny sensor noise around setpoint
+    // is never misclassified as oscillation or unsettled behavior.
+    const setpoint = config.setpoint;
     const pvValues = windowSamples.map((s) => s.processVariable);
     const pvMin = Math.min(...pvValues);
     const pvMax = Math.max(...pvValues);
     const firstSample = windowSamples[0];
-    const setpoint = config.setpoint;
     const initialDelta = setpoint - firstSample.processVariable;
-    const referenceSpan = Math.max(
+
+    const settleBand = Math.max(Math.abs(setpoint) * 0.05, 2.2);
+    const stepReference = Math.max(
       Math.abs(initialDelta),
       Math.abs(setpoint) * 0.25,
       pvMax - pvMin,
-      1
+      12
     );
 
     let peakOvershoot = 0;
@@ -171,10 +189,15 @@ export class ControlLoopEngine {
     } else {
       peakOvershoot = Math.max(0, setpoint - pvMin);
     }
-    const overshootPercent = clamp((peakOvershoot / referenceSpan) * 100, 0, 200);
+    const effectiveOvershoot =
+      peakOvershoot <= settleBand ? 0 : peakOvershoot;
+    const overshootPercent = clamp(
+      (effectiveOvershoot / stepReference) * 100,
+      0,
+      200
+    );
 
-    // Settling time: last point outside ±5% band of referenceSpan around setpoint
-    const settleBand = Math.max(referenceSpan * 0.05, 0.5);
+    // Settling time: last sample outside settleBand
     let lastOutsideIdx = -1;
     for (let i = 0; i < windowSamples.length; i++) {
       if (Math.abs(windowSamples[i].error) > settleBand) {
@@ -182,10 +205,17 @@ export class ControlLoopEngine {
       }
     }
 
+    const tailRmsError = Math.sqrt(
+      finalTail.reduce((acc, s) => acc + s.error * s.error, 0) / finalTail.length
+    );
+
     let settlingTimeSec: number | null = null;
     if (lastOutsideIdx === -1) {
       settlingTimeSec = 0;
-    } else if (lastOutsideIdx < windowSamples.length - 4) {
+    } else if (
+      lastOutsideIdx < windowSamples.length - 4 ||
+      tailRmsError <= settleBand
+    ) {
       settlingTimeSec = Math.max(
         0,
         (windowSamples[lastOutsideIdx].timestamp - windowSamples[0].timestamp) /
@@ -193,40 +223,58 @@ export class ControlLoopEngine {
       );
     }
 
-    // Oscillation / ringing index based on error sign reversals and amplitude
+    // Oscillation / ringing index measured on the recent tail:
+    // Only count genuine swings that cross outside a noise deadband (0.75 * settleBand)
+    const swingDeadband = settleBand * 0.75;
     let signChanges = 0;
     let prevSign = 0;
-    let absErrorSum = 0;
-    for (const s of windowSamples) {
-      absErrorSum += Math.abs(s.error);
-      const sign = Math.abs(s.error) < settleBand * 0.25 ? 0 : Math.sign(s.error);
+    let recentAbsErrorSum = 0;
+    let recentMinErr = Infinity;
+    let recentMaxErr = -Infinity;
+
+    for (const s of recentTail) {
+      recentAbsErrorSum += Math.abs(s.error);
+      if (s.error < recentMinErr) recentMinErr = s.error;
+      if (s.error > recentMaxErr) recentMaxErr = s.error;
+
+      const sign =
+        Math.abs(s.error) <= swingDeadband ? 0 : Math.sign(s.error);
       if (sign !== 0 && prevSign !== 0 && sign !== prevSign) {
         signChanges++;
       }
       if (sign !== 0) prevSign = sign;
     }
 
-    const durationSec = Math.max(
-      (windowSamples[windowSamples.length - 1].timestamp -
-        windowSamples[0].timestamp) /
+    const recentDurationSec = Math.max(
+      (recentTail[recentTail.length - 1].timestamp - recentTail[0].timestamp) /
         1000,
-      0.5
+      0.4
     );
-    const crossingsPerSec = signChanges / durationSec;
-    const meanAbsError = absErrorSum / windowSamples.length;
-    const oscillationEnergy = Math.min(meanAbsError / Math.max(settleBand, 0.5), 3);
-    const oscillationIndex = clamp(
-      Math.round(crossingsPerSec * 14 * (0.4 + 0.6 * oscillationEnergy)),
-      0,
-      100
-    );
+    const crossingsPerSec = signChanges / recentDurationSec;
+    const peakToPeak = Math.max(0, recentMaxErr - recentMinErr);
+    const meanAbsError = recentAbsErrorSum / recentTail.length;
+
+    let oscillationIndex = 0;
+    if (peakToPeak > settleBand * 1.4 && signChanges >= 1) {
+      const energy = Math.min(meanAbsError / settleBand, 3);
+      oscillationIndex = clamp(
+        Math.round(crossingsPerSec * 22 * (0.35 + 0.65 * energy)),
+        0,
+        100
+      );
+    } else if (tailRmsError > settleBand * 1.5 && signChanges > 0) {
+      oscillationIndex = clamp(Math.round(crossingsPerSec * 15), 0, 100);
+    }
 
     let stabilityStatus: StabilityStatus = 'stable';
     if (saturationPercent > 40) {
       stabilityStatus = 'saturated';
-    } else if (oscillationIndex >= 48) {
+    } else if (oscillationIndex >= 42) {
       stabilityStatus = 'oscillating';
-    } else if (overshootPercent > 18 || settlingTimeSec === null) {
+    } else if (
+      tailRmsError > settleBand * 1.15 &&
+      (overshootPercent > 20 || settlingTimeSec === null)
+    ) {
       stabilityStatus = 'underdamped';
     }
 
@@ -251,9 +299,9 @@ export function getDefaultControlConfig(
         mode: 'pid',
         targetChannelId,
         setpoint: 0,
-        kp: 1.8,
-        ki: 0.25,
-        kd: 0.45,
+        kp: 2.2,
+        ki: 0.45,
+        kd: 1.1,
         thresholdHigh: 12,
         thresholdLow: -12,
         outputMin: -100,
@@ -266,9 +314,9 @@ export function getDefaultControlConfig(
         mode: 'pid',
         targetChannelId,
         setpoint: 45,
-        kp: 2.2,
-        ki: 0.4,
-        kd: 0.3,
+        kp: 2.0,
+        ki: 0.45,
+        kd: 1.0,
         thresholdHigh: 52,
         thresholdLow: 38,
         outputMin: -100,
@@ -281,9 +329,9 @@ export function getDefaultControlConfig(
         mode: 'pid',
         targetChannelId,
         setpoint: 0,
-        kp: 3.4,
-        ki: 0.55,
-        kd: 0.75,
+        kp: 3.2,
+        ki: 0.6,
+        kd: 1.35,
         thresholdHigh: 4,
         thresholdLow: -4,
         outputMin: -100,
