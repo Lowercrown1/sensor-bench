@@ -312,7 +312,7 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({
                 }`}
               >
                 {hilPlantActive
-                  ? `HIL PLANT (${streamHealth.lastDetectedFormat})`
+                  ? `DIGITAL TO ANALOG PLANT (${streamHealth.lastDetectedFormat})`
                   : streamHealth.parserMode === 'universal-fallback'
                     ? `Universal Parser (${streamHealth.lastDetectedFormat})`
                     : `Preset Stream (${streamHealth.lastDetectedFormat})`}

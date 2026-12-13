@@ -209,13 +209,13 @@ export const ControlLoopPanel: React.FC<ControlLoopPanelProps> = ({
               </span>
               {hilPlantActive && (
                 <span className="rounded-full bg-violet-500/20 border border-violet-400/45 px-2 py-0.5 text-[10px] font-mono uppercase text-violet-200">
-                  HIL PLANT
+                  DIGITAL TO ANALOG PLANT
                 </span>
               )}
             </div>
             <p className="text-[11px] text-slate-400">
               {hilPlantActive && closedLoopFeedback
-                ? 'HIL Virtual Plant Loop active alongside live USB serial: gains directly steer the closed-loop plant.'
+                ? 'Digital to Analog Plant simulation active alongside live USB serial: gains directly steer the closed-loop plant.'
                 : sourceMode === 'simulator' && closedLoopFeedback
                   ? 'Closed-loop feedback active: gains directly steer the simulated plant.'
                   : 'Live open-loop shadow calculation against incoming sensor channel.'}

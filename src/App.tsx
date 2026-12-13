@@ -392,7 +392,7 @@ export function App() {
       }
 
       setLastDetectedFormat(
-        hilPlantActiveRef.current ? `hil:${cfg.preset}` : `sim:${cfg.preset}`
+        hilPlantActiveRef.current ? `d2a:${cfg.preset}` : `sim:${cfg.preset}`
       );
       ingestFrame(frame);
     }, intervalMs);
@@ -550,8 +550,8 @@ export function App() {
       setControlConfig(pidCfg);
       setSimRunning(true);
       setUniversalFallbackActive(false);
-      setLastDetectedFormat(`hil:${simConfig.preset}`);
-      showToast('HIL Virtual Plant Loop enabled alongside live USB serial');
+      setLastDetectedFormat(`d2a:${simConfig.preset}`);
+      showToast('Digital to Analog Plant enabled alongside live USB serial');
     } else {
       const nextChannels = createChannelsFromPresets(boardProfile.presetChannels);
       channelsRef.current = nextChannels;
@@ -564,7 +564,7 @@ export function App() {
       setControlConfig(genericCfg);
       setUniversalFallbackActive(boardProfile.usesUniversalParser);
       setLastDetectedFormat('live-serial');
-      showToast('Virtual Plant Loop off — plotting direct USB serial telemetry');
+      showToast('Digital to Analog Plant off — plotting direct USB serial telemetry');
     }
   };
 
@@ -715,7 +715,7 @@ export function App() {
     }
     showToast(
       hilPlantActive
-        ? 'Applied suggested PID gains to HIL Virtual Plant Loop'
+        ? 'Applied suggested PID gains to Digital to Analog Plant'
         : 'Applied suggested PID gains — watch the loop stabilize'
     );
   };
@@ -921,7 +921,7 @@ export function App() {
         );
         showToast(
           keepUsbHil
-            ? 'Loaded "Wobbly Line Robot" into HIL Virtual Plant Loop (USB stays connected)'
+            ? 'Loaded "Wobbly Line Robot" into Digital to Analog Plant (USB stays connected)'
             : 'Loaded "Wobbly Line Robot" — notice the oscillation, then click Fix with AI'
         );
         return;
@@ -974,7 +974,7 @@ export function App() {
         );
         showToast(
           keepUsbHil
-            ? 'Loaded "Glitchy Sonar Sensor" into HIL Virtual Plant Loop (USB stays connected)'
+            ? 'Loaded "Glitchy Sonar Sensor" into Digital to Analog Plant (USB stays connected)'
             : 'Loaded "Glitchy Sonar Sensor" — watch the red dropout markers & spikes'
         );
         return;
@@ -1176,7 +1176,7 @@ export function App() {
               </span>
               {hilPlantActive && (
                 <span className="rounded bg-violet-500/25 border border-violet-400/45 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-violet-200">
-                  HIL PLANT
+                  DIGITAL TO ANALOG PLANT
                 </span>
               )}
               <span className="text-slate-500">·</span>

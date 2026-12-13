@@ -303,13 +303,13 @@ export const BoardAndSourceBar: React.FC<BoardAndSourceBarProps> = ({
                           ? 'bg-violet-500/20 text-violet-200 border-violet-400/50'
                           : 'bg-bench-800 text-slate-300 border-bench-700 hover:bg-bench-700'
                       }`}
-                      title="Run closed-loop virtual plant physics alongside your connected USB serial link (Hardware-in-the-Loop)"
+                      title="Run closed-loop Digital to Analog Plant simulation alongside your connected USB serial link"
                     >
                       <Radio className="h-3.5 w-3.5" />
-                      Virtual Plant Loop: {hilPlantEnabled ? 'ON' : 'OFF'}
+                      Digital to Analog Plant: {hilPlantEnabled ? 'ON' : 'OFF'}
                       {hilPlantEnabled && (
                         <span className="rounded bg-violet-500/30 px-1.5 py-0.5 text-[9px] font-mono uppercase text-violet-100">
-                          HIL PLANT
+                          DIGITAL TO ANALOG PLANT
                         </span>
                       )}
                     </button>
@@ -368,7 +368,7 @@ export const BoardAndSourceBar: React.FC<BoardAndSourceBarProps> = ({
                               {meta.name}
                             </div>
                             <div className="text-[10px] text-slate-400 truncate">
-                              HIL plant · {meta.channels.length} ch
+                              D/A plant · {meta.channels.length} ch
                             </div>
                           </button>
                         );
@@ -490,7 +490,7 @@ export const BoardAndSourceBar: React.FC<BoardAndSourceBarProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2 text-slate-300">
                 <span className="font-semibold text-slate-200">
                   {serialConnected && hilPlantEnabled
-                    ? 'HIL Virtual Plant Physics & Fault Injection'
+                    ? 'Digital to Analog Plant Physics & Fault Injection'
                     : 'Simulator Physics & Fault Injection'}
                 </span>
                 <div className="flex flex-wrap items-center gap-4">
