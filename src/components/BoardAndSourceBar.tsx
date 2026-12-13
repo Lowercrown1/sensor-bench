@@ -38,6 +38,7 @@ interface BoardAndSourceBarProps {
   serialConnected: boolean;
   serialPortLabel: string;
   serialError: string | null;
+  hilPlantEnabled: boolean;
   showRawLog: boolean;
   rawLogs: SerialRawLogEntry[];
   universalFallbackActive: boolean;
@@ -48,6 +49,7 @@ interface BoardAndSourceBarProps {
   onChangeVoltageRef: (vref: number) => void;
   onChangeSourceMode: (mode: 'simulator' | 'serial') => void;
   onToggleSimRunning: () => void;
+  onToggleHilPlant: () => void;
   onStopCustomDemo: () => void;
   onChangeSimPreset: (preset: SimulatorPresetId) => void;
   onChangeSimConfig: (patch: Partial<SimulatorConfig>) => void;
@@ -77,6 +79,7 @@ export const BoardAndSourceBar: React.FC<BoardAndSourceBarProps> = ({
   serialConnected,
   serialPortLabel,
   serialError,
+  hilPlantEnabled,
   showRawLog,
   rawLogs,
   universalFallbackActive,
@@ -87,6 +90,7 @@ export const BoardAndSourceBar: React.FC<BoardAndSourceBarProps> = ({
   onChangeVoltageRef,
   onChangeSourceMode,
   onToggleSimRunning,
+  onToggleHilPlant,
   onStopCustomDemo,
   onChangeSimPreset,
   onChangeSimConfig,
@@ -276,14 +280,40 @@ export const BoardAndSourceBar: React.FC<BoardAndSourceBarProps> = ({
             <div className="flex flex-col gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 {serialConnected ? (
-                  <button
-                    type="button"
-                    onClick={onDisconnectSerial}
-                    className="bench-btn-danger"
-                  >
-                    <Square className="h-3.5 w-3.5 fill-current" /> Disconnect (
-                    {serialPortLabel})
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={onDisconnectSerial}
+                      className="bench-btn-danger"
+                    >
+                      <Square className="h-3.5 w-3.5 fill-current" /> Disconnect (
+                      {serialPortLabel})
+                    </button>
+
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/40 px-2.5 py-1 text-[10px] font-mono font-semibold text-emerald-300">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      USB CONNECTED · LIVE SERIAL
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={onToggleHilPlant}
+                      className={`bench-btn text-[11px] border ${
+                        hilPlantEnabled
+                          ? 'bg-violet-500/20 text-violet-200 border-violet-400/50'
+                          : 'bg-bench-800 text-slate-300 border-bench-700 hover:bg-bench-700'
+                      }`}
+                      title="Run closed-loop virtual plant physics alongside your connected USB serial link (Hardware-in-the-Loop)"
+                    >
+                      <Radio className="h-3.5 w-3.5" />
+                      Virtual Plant Loop: {hilPlantEnabled ? 'ON' : 'OFF'}
+                      {hilPlantEnabled && (
+                        <span className="rounded bg-violet-500/30 px-1.5 py-0.5 text-[9px] font-mono uppercase text-violet-100">
+                          HIL PLANT
+                        </span>
+                      )}
+                    </button>
+                  </>
                 ) : (
                   <button
                     type="button"
@@ -314,6 +344,59 @@ export const BoardAndSourceBar: React.FC<BoardAndSourceBarProps> = ({
                   </span>
                 )}
               </div>
+
+              {serialConnected && hilPlantEnabled && (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg bg-violet-950/20 border border-violet-500/30 p-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 flex-1">
+                    {(Object.keys(SIMULATOR_PRESETS) as SimulatorPresetId[]).map(
+                      (presetId) => {
+                        const meta = SIMULATOR_PRESETS[presetId];
+                        const active = simConfig.preset === presetId;
+                        return (
+                          <button
+                            key={presetId}
+                            type="button"
+                            onClick={() => onChangeSimPreset(presetId)}
+                            title={meta.subtitle}
+                            className={`rounded-lg border px-2.5 py-1.5 text-left transition ${
+                              active
+                                ? 'bg-violet-500/20 border-violet-400/50 text-violet-100'
+                                : 'bg-bench-950/80 border-bench-700/70 text-slate-300 hover:border-bench-600'
+                            }`}
+                          >
+                            <div className="text-[11px] font-semibold truncate">
+                              {meta.name}
+                            </div>
+                            <div className="text-[10px] text-slate-400 truncate">
+                              HIL plant · {meta.channels.length} ch
+                            </div>
+                          </button>
+                        );
+                      }
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={onToggleSimRunning}
+                    className={
+                      simRunning
+                        ? 'bench-btn-danger py-2'
+                        : 'bench-btn-primary py-2'
+                    }
+                  >
+                    {simRunning ? (
+                      <>
+                        <Square className="h-3.5 w-3.5 fill-current" /> Pause Plant
+                      </>
+                    ) : (
+                      <>
+                        <Play className="h-3.5 w-3.5 fill-current" /> Run Plant
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
 
               {serialError && (
                 <div className="rounded-lg bg-rose-500/10 border border-rose-500/35 px-2.5 py-1.5 text-[11px] text-rose-200">
@@ -401,12 +484,14 @@ export const BoardAndSourceBar: React.FC<BoardAndSourceBarProps> = ({
             )}
           </div>
 
-          {/* Simulator Fault Injection & Loop Toggles */}
-          {sourceMode === 'simulator' && (
+          {/* Simulator / HIL Virtual Plant Fault Injection & Loop Toggles */}
+          {(sourceMode === 'simulator' || (serialConnected && hilPlantEnabled)) && (
             <div className="rounded-lg bg-bench-950/90 border border-bench-800 p-3 flex flex-col gap-2.5 text-[11px]">
               <div className="flex flex-wrap items-center justify-between gap-2 text-slate-300">
                 <span className="font-semibold text-slate-200">
-                  Simulator Physics &amp; Fault Injection
+                  {serialConnected && hilPlantEnabled
+                    ? 'HIL Virtual Plant Physics & Fault Injection'
+                    : 'Simulator Physics & Fault Injection'}
                 </span>
                 <div className="flex flex-wrap items-center gap-4">
                   <label

@@ -9,6 +9,7 @@ import {
   Pencil,
   Check,
   Trash2,
+  X,
 } from 'lucide-react';
 import type {
   ChannelDefinition,
@@ -22,10 +23,12 @@ interface TelemetryChartProps {
   channels: ChannelDefinition[];
   channelStats: Record<string, ChannelStats>;
   streamHealth: StreamHealthStats;
+  hilPlantActive?: boolean;
   autoScale: boolean;
   onAutoScaleChange: (val: boolean) => void;
   onToggleChannel: (channelId: string) => void;
   onRenameChannel: (channelId: string, label: string, unit: string) => void;
+  onRemoveChannel: (channelId: string) => void;
   onClearBuffer: () => void;
 }
 
@@ -34,10 +37,12 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({
   channels,
   channelStats,
   streamHealth,
+  hilPlantActive = false,
   autoScale,
   onAutoScaleChange,
   onToggleChannel,
   onRenameChannel,
+  onRemoveChannel,
   onClearBuffer,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -299,14 +304,18 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({
               </h2>
               <span
                 className={`rounded-full px-2 py-0.5 text-[10px] font-mono border ${
-                  streamHealth.parserMode === 'universal-fallback'
-                    ? 'bg-amber-500/15 text-amber-300 border-amber-400/35'
-                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
+                  hilPlantActive
+                    ? 'bg-violet-500/20 text-violet-200 border-violet-400/45'
+                    : streamHealth.parserMode === 'universal-fallback'
+                      ? 'bg-amber-500/15 text-amber-300 border-amber-400/35'
+                      : 'bg-emerald-500/15 text-emerald-300 border-emerald-400/35'
                 }`}
               >
-                {streamHealth.parserMode === 'universal-fallback'
-                  ? `Universal Parser (${streamHealth.lastDetectedFormat})`
-                  : `Preset Stream (${streamHealth.lastDetectedFormat})`}
+                {hilPlantActive
+                  ? `HIL PLANT (${streamHealth.lastDetectedFormat})`
+                  : streamHealth.parserMode === 'universal-fallback'
+                    ? `Universal Parser (${streamHealth.lastDetectedFormat})`
+                    : `Preset Stream (${streamHealth.lastDetectedFormat})`}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-400 mt-0.5">
@@ -516,6 +525,14 @@ export const TelemetryChart: React.FC<TelemetryChartProps> = ({
                     ) : (
                       <EyeOff className="h-3.5 w-3.5" />
                     )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onRemoveChannel(ch.id)}
+                    className="text-slate-500 hover:text-rose-400 p-0.5"
+                    title="Remove channel card"
+                  >
+                    <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>

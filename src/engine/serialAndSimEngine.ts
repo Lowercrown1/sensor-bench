@@ -49,7 +49,9 @@ export function parseSerialLine(
   existingChannels: ChannelDefinition[],
   boardProfile: BoardProfile
 ): ParsedSerialResult {
-  const trimmed = rawLine.trim();
+  const trimmed = rawLine
+    .replace(/[\x00-\x08\x0B-\x1F\x7F\uFFFD]+/g, '')
+    .trim();
   if (!trimmed) {
     return {
       values: {},
@@ -236,10 +238,14 @@ function mapPositionalNumbers(
 
 export function mergeDiscoveredChannels(
   current: ChannelDefinition[],
-  discovered: Array<{ key: string; label: string; unit?: string }>
+  discovered: Array<{ key: string; label: string; unit?: string }>,
+  replaceUnusedPresets = false
 ): ChannelDefinition[] {
   let changed = false;
-  const next = [...current];
+  const next = replaceUnusedPresets ? [] : [...current];
+  if (replaceUnusedPresets && current.length > 0) {
+    changed = true;
+  }
 
   for (const item of discovered) {
     const exists = next.some((c) => c.key === item.key || c.id === item.key);
@@ -285,6 +291,7 @@ export class WebSerialManager {
   private port: WebSerialPort | null = null;
   private reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
   private keepReading = false;
+  private syncedFirstNewline = false;
   private lineBuffer = '';
   private decoder = new TextDecoder();
 
@@ -329,6 +336,7 @@ export class WebSerialManager {
       await port.open({ baudRate });
       this.port = port;
       this.keepReading = true;
+      this.syncedFirstNewline = false;
       this.lineBuffer = '';
 
       void this.readLoop(callbacks);
@@ -368,6 +376,12 @@ export class WebSerialManager {
               const lines = this.lineBuffer.split(/\r?\n/);
               this.lineBuffer = lines.pop() ?? '';
               for (const line of lines) {
+                if (!this.syncedFirstNewline) {
+                  // Discard the first partial fragment after port open/DTR reset
+                  // so startup UART noise doesn't create bogus channel keys
+                  this.syncedFirstNewline = true;
+                  continue;
+                }
                 if (line.trim().length > 0) {
                   callbacks.onLine(line);
                 }

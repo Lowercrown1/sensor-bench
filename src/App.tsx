@@ -134,11 +134,14 @@ export function App() {
   const [authError, setAuthError] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Guided UX state
+  // Guided UX & Hardware-in-the-Loop (HIL) state
   const [activeScenario, setActiveScenario] =
     useState<QuickDemoScenarioId | null>(null);
   const [customDemoRunning, setCustomDemoRunning] = useState<boolean>(false);
   const [showHowItWorks, setShowHowItWorks] = useState<boolean>(false);
+  const [hilPlantEnabled, setHilPlantEnabled] = useState<boolean>(false);
+
+  const hilPlantActive = serialConnected && hilPlantEnabled;
 
   // Mutable engine instances & refs for glitch-free streaming loops
   const simulatorRef = useRef<MultiSensorSimulator>(new MultiSensorSimulator());
@@ -156,6 +159,11 @@ export function App() {
   const channelsRef = useRef(channels);
   const controlConfigRef = useRef(controlConfig);
   const simConfigRef = useRef(simConfig);
+  const hilPlantActiveRef = useRef(hilPlantActive);
+
+  useEffect(() => {
+    hilPlantActiveRef.current = hilPlantActive;
+  }, [hilPlantActive]);
 
   useEffect(() => {
     boardProfileRef.current = boardProfile;
@@ -281,7 +289,7 @@ export function App() {
         timestamp: Date.now(),
         line,
         parsedCount: Object.keys(parsed.values).length,
-        format: parsed.format,
+        format: hilPlantActiveRef.current ? `usb-rx:${parsed.format}` : parsed.format,
         triggeredFallback: parsed.triggeredUniversalFallback,
       };
       setRawLogs((prev) => {
@@ -291,6 +299,10 @@ export function App() {
           : next;
       });
 
+      // When HIL Virtual Plant Loop is active alongside USB serial, keep logging
+      // incoming USB lines above while letting the closed-loop virtual plant drive the chart.
+      if (hilPlantActiveRef.current) return;
+
       if (!parsed.valid) return;
 
       if (parsed.triggeredUniversalFallback) {
@@ -298,9 +310,18 @@ export function App() {
         setAutoScale(true);
       }
 
+      const hasOnlyUnusedPresets =
+        channelsRef.current.length > 0 &&
+        channelsRef.current.every((c) => !c.autoCreated) &&
+        (parsed.format === 'kv' || parsed.format === 'json') &&
+        !parsed.discoveredKeys.some((dk) =>
+          channelsRef.current.some((c) => c.key === dk.key || c.id === dk.key)
+        );
+
       const merged = mergeDiscoveredChannels(
         channelsRef.current,
-        parsed.discoveredKeys
+        parsed.discoveredKeys,
+        hasOnlyUnusedPresets
       );
       if (merged !== channelsRef.current) {
         channelsRef.current = merged;
@@ -326,9 +347,11 @@ export function App() {
     [ingestFrame]
   );
 
-  // Built-in Simulator loop
+  // Built-in Simulator / HIL Virtual Plant loop
   useEffect(() => {
-    if (sourceMode !== 'simulator' || !simRunning) return;
+    const shouldRunPlant =
+      (sourceMode === 'simulator' || hilPlantActive) && simRunning;
+    if (!shouldRunPlant) return;
 
     const intervalMs = Math.max(
       16,
@@ -348,7 +371,7 @@ export function App() {
         return;
       }
 
-      if (frame.rawLine) {
+      if (frame.rawLine && !hilPlantActiveRef.current) {
         rawLogIdRef.current += 1;
         setRawLogs((prev) => {
           const next = [
@@ -368,12 +391,14 @@ export function App() {
         });
       }
 
-      setLastDetectedFormat(`sim:${cfg.preset}`);
+      setLastDetectedFormat(
+        hilPlantActiveRef.current ? `hil:${cfg.preset}` : `sim:${cfg.preset}`
+      );
       ingestFrame(frame);
     }, intervalMs);
 
     return () => window.clearInterval(timer);
-  }, [sourceMode, simRunning, simConfig.sampleRateHz, ingestFrame]);
+  }, [sourceMode, hilPlantActive, simRunning, simConfig.sampleRateHz, ingestFrame]);
 
   // Board selector handler
   const handleSelectBoard = (id: BoardProfileId) => {
@@ -387,7 +412,7 @@ export function App() {
       setAutoScale(true);
     }
 
-    if (sourceMode === 'serial') {
+    if (sourceMode === 'serial' && !hilPlantActive) {
       const nextChannels = createChannelsFromPresets(profile.presetChannels);
       channelsRef.current = nextChannels;
       setChannels(nextChannels);
@@ -417,6 +442,8 @@ export function App() {
     setDroppedFrames(0);
 
     if (mode === 'simulator') {
+      setHilPlantEnabled(false);
+      hilPlantActiveRef.current = false;
       void serialManagerRef.current.disconnect().then(() => {
         setSerialConnected(false);
         setSerialPortLabel('Disconnected');
@@ -475,6 +502,8 @@ export function App() {
       onDisconnect: () => {
         setSerialConnected(false);
         setSerialPortLabel('Disconnected');
+        setHilPlantEnabled(false);
+        hilPlantActiveRef.current = false;
       },
       onError: (msg) => {
         setSerialError(msg);
@@ -491,7 +520,52 @@ export function App() {
     await serialManagerRef.current.disconnect();
     setSerialConnected(false);
     setSerialPortLabel('Disconnected');
+    setHilPlantEnabled(false);
+    hilPlantActiveRef.current = false;
     showToast('Serial port disconnected');
+  };
+
+  const handleToggleHilPlant = () => {
+    if (!serialConnected) return;
+    const nextEnabled = !hilPlantEnabled;
+    setHilPlantEnabled(nextEnabled);
+    hilPlantActiveRef.current = nextEnabled;
+    controlEngineRef.current.reset();
+    lastControlOutputRef.current = 0;
+    setControlHistory([]);
+    setFrames([]);
+    setTotalFrames(0);
+    setDroppedFrames(0);
+
+    if (nextEnabled) {
+      const meta = SIMULATOR_PRESETS[simConfig.preset];
+      channelsRef.current = meta.channels;
+      setChannels(meta.channels);
+      simulatorRef.current.reset(simConfig.preset);
+      const pidCfg = getDefaultControlConfig(
+        simConfig.preset,
+        meta.defaultControlChannel
+      );
+      controlConfigRef.current = pidCfg;
+      setControlConfig(pidCfg);
+      setSimRunning(true);
+      setUniversalFallbackActive(false);
+      setLastDetectedFormat(`hil:${simConfig.preset}`);
+      showToast('HIL Virtual Plant Loop enabled alongside live USB serial');
+    } else {
+      const nextChannels = createChannelsFromPresets(boardProfile.presetChannels);
+      channelsRef.current = nextChannels;
+      setChannels(nextChannels);
+      const genericCfg = getDefaultControlConfig(
+        'generic',
+        nextChannels[0]?.id ?? 'ch1'
+      );
+      controlConfigRef.current = genericCfg;
+      setControlConfig(genericCfg);
+      setUniversalFallbackActive(boardProfile.usesUniversalParser);
+      setLastDetectedFormat('live-serial');
+      showToast('Virtual Plant Loop off — plotting direct USB serial telemetry');
+    }
   };
 
   const handleSendSerialCommand = async (cmd: string) => {
@@ -520,6 +594,22 @@ export function App() {
     setChannels((prev) =>
       prev.map((c) => (c.id === channelId ? { ...c, label, unit } : c))
     );
+  };
+
+  const handleRemoveChannel = (channelId: string) => {
+    setChannels((prev) => {
+      const next = prev.filter((c) => c.id !== channelId);
+      channelsRef.current = next;
+      if (controlConfigRef.current.targetChannelId === channelId && next[0]) {
+        const patched = {
+          ...controlConfigRef.current,
+          targetChannelId: next[0].id,
+        };
+        controlConfigRef.current = patched;
+        setControlConfig(patched);
+      }
+      return next;
+    });
   };
 
   // Control loop helpers
@@ -608,7 +698,7 @@ export function App() {
     lastControlOutputRef.current = 0;
     setControlHistory([]);
 
-    if (sourceMode === 'simulator') {
+    if (sourceMode === 'simulator' || hilPlantActive) {
       setSimConfig((prev) => {
         const nextSim: SimulatorConfig = {
           ...prev,
@@ -623,7 +713,11 @@ export function App() {
       setDroppedFrames(0);
       setTotalFrames(0);
     }
-    showToast('Applied suggested PID gains — watch the loop stabilize');
+    showToast(
+      hilPlantActive
+        ? 'Applied suggested PID gains to HIL Virtual Plant Loop'
+        : 'Applied suggested PID gains — watch the loop stabilize'
+    );
   };
 
   // Firebase / Local Vault handlers
@@ -774,18 +868,25 @@ export function App() {
       setDroppedFrames(0);
 
       if (scenario === 'wobbly-line-robot') {
-        void serialManagerRef.current.disconnect().then(() => {
-          setSerialConnected(false);
-          setSerialPortLabel('Disconnected');
-        });
-        const esp = BOARD_PROFILES.esp32;
-        setBoardProfileId('esp32');
-        setBaudRate(esp.defaultBaudRate);
-        setVoltageRef(esp.voltageRef);
-        setBoardNotes('ESP32 5-channel IR line follower with high Kp test');
+        const keepUsbHil = serialManagerRef.current.isConnected();
+        if (!keepUsbHil) {
+          void serialManagerRef.current.disconnect().then(() => {
+            setSerialConnected(false);
+            setSerialPortLabel('Disconnected');
+          });
+          const esp = BOARD_PROFILES.esp32;
+          setBoardProfileId('esp32');
+          setBaudRate(esp.defaultBaudRate);
+          setVoltageRef(esp.voltageRef);
+          setSourceMode('simulator');
+        } else {
+          setSourceMode('serial');
+          setHilPlantEnabled(true);
+          hilPlantActiveRef.current = true;
+        }
+        setBoardNotes('5-channel IR line follower with high Kp oscillation test');
         setUniversalFallbackActive(false);
         setShowRawLog(false);
-        setSourceMode('simulator');
 
         const meta = SIMULATOR_PRESETS['line-array'];
         channelsRef.current = meta.channels;
@@ -793,7 +894,7 @@ export function App() {
         simulatorRef.current.reset('line-array');
         simulatorRef.current.triggerBump(1.25);
 
-        setSimConfig({
+        const nextSim: SimulatorConfig = {
           preset: 'line-array',
           sampleRateHz: 25,
           noiseLevel: 0.2,
@@ -801,7 +902,9 @@ export function App() {
           glitchRate: 0.01,
           disturbanceActive: true,
           closedLoopFeedback: true,
-        });
+        };
+        simConfigRef.current = nextSim;
+        setSimConfig(nextSim);
         setSimRunning(true);
 
         const aggressivePid: ControlLoopConfig = {
@@ -817,31 +920,40 @@ export function App() {
           'Line-following robot oscillates rapidly across the track and overshoots the target centerline.'
         );
         showToast(
-          'Loaded "Wobbly Line Robot" â€” notice the oscillation, then click Fix with AI'
+          keepUsbHil
+            ? 'Loaded "Wobbly Line Robot" into HIL Virtual Plant Loop (USB stays connected)'
+            : 'Loaded "Wobbly Line Robot" — notice the oscillation, then click Fix with AI'
         );
         return;
       }
 
       if (scenario === 'glitchy-sonar') {
-        void serialManagerRef.current.disconnect().then(() => {
-          setSerialConnected(false);
-          setSerialPortLabel('Disconnected');
-        });
-        const nano = BOARD_PROFILES['arduino-nano'];
-        setBoardProfileId('arduino-nano');
-        setBaudRate(nano.defaultBaudRate);
-        setVoltageRef(nano.voltageRef);
-        setBoardNotes('Arduino Nano + HC-SR04 ultrasonic module on breadboard');
+        const keepUsbHil = serialManagerRef.current.isConnected();
+        if (!keepUsbHil) {
+          void serialManagerRef.current.disconnect().then(() => {
+            setSerialConnected(false);
+            setSerialPortLabel('Disconnected');
+          });
+          const nano = BOARD_PROFILES['arduino-nano'];
+          setBoardProfileId('arduino-nano');
+          setBaudRate(nano.defaultBaudRate);
+          setVoltageRef(nano.voltageRef);
+          setSourceMode('simulator');
+        } else {
+          setSourceMode('serial');
+          setHilPlantEnabled(true);
+          hilPlantActiveRef.current = true;
+        }
+        setBoardNotes('HC-SR04 ultrasonic module with multipath spikes & dropouts');
         setUniversalFallbackActive(false);
         setShowRawLog(false);
-        setSourceMode('simulator');
 
         const meta = SIMULATOR_PRESETS['sonar-obstacle'];
         channelsRef.current = meta.channels;
         setChannels(meta.channels);
         simulatorRef.current.reset('sonar-obstacle');
 
-        setSimConfig({
+        const nextSim: SimulatorConfig = {
           preset: 'sonar-obstacle',
           sampleRateHz: 25,
           noiseLevel: 0.48,
@@ -849,7 +961,9 @@ export function App() {
           glitchRate: 0.12,
           disturbanceActive: false,
           closedLoopFeedback: true,
-        });
+        };
+        simConfigRef.current = nextSim;
+        setSimConfig(nextSim);
         setSimRunning(true);
 
         const sonarPid = getDefaultControlConfig('sonar-obstacle', 'dist_cm');
@@ -859,12 +973,16 @@ export function App() {
           'Ultrasonic sonar distance readings have sudden multipath spikes and frequent dropped packets.'
         );
         showToast(
-          'Loaded "Glitchy Sonar Sensor" â€” watch the red dropout markers & spikes'
+          keepUsbHil
+            ? 'Loaded "Glitchy Sonar Sensor" into HIL Virtual Plant Loop (USB stays connected)'
+            : 'Loaded "Glitchy Sonar Sensor" — watch the red dropout markers & spikes'
         );
         return;
       }
 
       // Custom Unknown Board ('Other' Auto-Detect)
+      setHilPlantEnabled(false);
+      hilPlantActiveRef.current = false;
       void serialManagerRef.current.disconnect().then(() => {
         setSerialConnected(false);
         setSerialPortLabel('Disconnected');
@@ -1030,7 +1148,7 @@ export function App() {
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">
-                Real-Time Multi-Sensor Telemetry Â· PID Control Tuner Â· Gemini AI
+                Real-Time Multi-Sensor Telemetry · PID Control Tuner · Gemini AI
                 Diagnostics
               </p>
             </div>
@@ -1046,17 +1164,22 @@ export function App() {
                 }`}
               />
               <span className="text-slate-200">
-                {sourceMode === 'simulator'
-                  ? simRunning
-                    ? 'SIM LIVE'
-                    : 'SIM PAUSED'
-                  : serialConnected
-                    ? 'SERIAL LIVE'
+                {serialConnected
+                  ? 'USB CONNECTED · LIVE SERIAL'
+                  : sourceMode === 'simulator'
+                    ? simRunning
+                      ? 'SIM LIVE'
+                      : 'SIM PAUSED'
                     : customDemoRunning
                       ? 'CUSTOM DEMO'
                       : 'SERIAL IDLE'}
               </span>
-              <span className="text-slate-500">Â·</span>
+              {hilPlantActive && (
+                <span className="rounded bg-violet-500/25 border border-violet-400/45 px-1.5 py-0.5 text-[10px] font-mono font-semibold text-violet-200">
+                  HIL PLANT
+                </span>
+              )}
+              <span className="text-slate-500">·</span>
               <span className="text-cyan-300">
                 {streamHealth.sampleRateHz.toFixed(1)} Hz
               </span>
@@ -1105,6 +1228,7 @@ export function App() {
           serialConnected={serialConnected}
           serialPortLabel={serialPortLabel}
           serialError={serialError}
+          hilPlantEnabled={hilPlantEnabled}
           showRawLog={showRawLog}
           rawLogs={rawLogs}
           universalFallbackActive={
@@ -1117,6 +1241,7 @@ export function App() {
           onChangeVoltageRef={setVoltageRef}
           onChangeSourceMode={handleChangeSourceMode}
           onToggleSimRunning={() => setSimRunning((prev) => !prev)}
+          onToggleHilPlant={handleToggleHilPlant}
           onStopCustomDemo={stopCustomDemoStream}
           onChangeSimPreset={handleChangeSimPreset}
           onChangeSimConfig={(patch) =>
@@ -1150,10 +1275,12 @@ export function App() {
           channels={channels}
           channelStats={channelStats}
           streamHealth={streamHealth}
+          hilPlantActive={hilPlantActive}
           autoScale={autoScale}
           onAutoScaleChange={setAutoScale}
           onToggleChannel={handleToggleChannel}
           onRenameChannel={handleRenameChannel}
+          onRemoveChannel={handleRemoveChannel}
           onClearBuffer={() => {
             setFrames([]);
             setTotalFrames(0);
@@ -1171,6 +1298,7 @@ export function App() {
               metrics={stabilityMetrics}
               sourceMode={sourceMode}
               closedLoopFeedback={simConfig.closedLoopFeedback}
+              hilPlantActive={hilPlantActive}
               onChangeConfig={handleChangeControlConfig}
               onResetLoop={handleResetControlLoop}
               onTriggerBump={() => {
@@ -1228,7 +1356,7 @@ export function App() {
         <div className="mx-auto max-w-[1600px] flex flex-wrap items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1.5">
             <Sparkles className="h-3 w-3 text-cyan-400" />
-            SensorBench Studio Â· Web Serial + Built-In Simulator + PID Control +
+            SensorBench Studio · Web Serial + Built-In Simulator + PID Control +
             Gemini 2.5 Flash + Firebase Hosting Ready
           </span>
           <span className="inline-flex items-center gap-1 font-mono text-[10px]">

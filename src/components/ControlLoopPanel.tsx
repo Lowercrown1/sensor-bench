@@ -14,6 +14,7 @@ interface ControlLoopPanelProps {
   metrics: ControlStabilityMetrics;
   sourceMode: 'simulator' | 'serial';
   closedLoopFeedback: boolean;
+  hilPlantActive?: boolean;
   onChangeConfig: (patch: Partial<ControlLoopConfig>) => void;
   onResetLoop: () => void;
   onTriggerBump: () => void;
@@ -26,6 +27,7 @@ export const ControlLoopPanel: React.FC<ControlLoopPanelProps> = ({
   metrics,
   sourceMode,
   closedLoopFeedback,
+  hilPlantActive = false,
   onChangeConfig,
   onResetLoop,
   onTriggerBump,
@@ -205,11 +207,18 @@ export const ControlLoopPanel: React.FC<ControlLoopPanelProps> = ({
               >
                 {metrics.stabilityStatus}
               </span>
+              {hilPlantActive && (
+                <span className="rounded-full bg-violet-500/20 border border-violet-400/45 px-2 py-0.5 text-[10px] font-mono uppercase text-violet-200">
+                  HIL PLANT
+                </span>
+              )}
             </div>
             <p className="text-[11px] text-slate-400">
-              {sourceMode === 'simulator' && closedLoopFeedback
-                ? 'Closed-loop feedback active: gains directly steer the simulated plant.'
-                : 'Live open-loop shadow calculation against incoming sensor channel.'}
+              {hilPlantActive && closedLoopFeedback
+                ? 'HIL Virtual Plant Loop active alongside live USB serial: gains directly steer the closed-loop plant.'
+                : sourceMode === 'simulator' && closedLoopFeedback
+                  ? 'Closed-loop feedback active: gains directly steer the simulated plant.'
+                  : 'Live open-loop shadow calculation against incoming sensor channel.'}
             </p>
           </div>
         </div>
@@ -240,12 +249,12 @@ export const ControlLoopPanel: React.FC<ControlLoopPanelProps> = ({
             </button>
           </div>
 
-          {sourceMode === 'simulator' && (
+          {(sourceMode === 'simulator' || hilPlantActive) && (
             <button
               type="button"
               onClick={onTriggerBump}
               className="bench-btn-secondary text-amber-300 border-amber-500/30"
-              title="Inject a step disturbance into the simulator plant"
+              title="Inject a step disturbance into the active plant"
             >
               <Zap className="h-3.5 w-3.5" /> Step Bump
             </button>
